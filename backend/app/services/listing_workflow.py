@@ -11,6 +11,7 @@ from app.models import ListRequest, PlotProps
 from app.estimator import estimate_for_plot
 from app.pooling import form_groups
 from app.repositories import plots_geojson
+from app.services.thread_messages import ACTIVITY_THREAD_ID, add_system_message, tonnes_text
 
 
 def _database_path() -> Path:
@@ -86,11 +87,23 @@ async def create_listing(payload: ListRequest) -> PlotProps:
             pool_plots.append({**p, "geometry": other.get("geometry")})
         groups = form_groups(pool_plots)
         group_events: list[tuple[str, dict[str, Any]]] = []
+        messages: list[dict[str, Any]] = []
+        crop_label = props.get("crop", "residue")
+        listed_tonnes = tonnes_text((props.get("est") or {}).get("tonnes"))
+        listing_text = f"{props['owner_alias']} listed {payload.plot_id} · {crop_label}" + (f" · {listed_tonnes}" if listed_tonnes else "")
+        messages.append(add_system_message(db, ACTIVITY_THREAD_ID, listing_text, {"kind": "plot", "id": payload.plot_id}))
         for group in groups:
             previous = db.execute("SELECT data FROM groups_data WHERE id=?", (group["id"],)).fetchone()
             if previous is None:
                 _persist_group(db, group)
                 group_events.append(("group.formed", group))
+                members = ", ".join(group.get("plot_ids", []))
+                window = group.get("harvest_window") or []
+                window_text = f" · harvest {window[0]} to {window[-1]}" if window else ""
+                group_tonnes = tonnes_text(group.get("total_tonnes"))
+                formed_text = f"Pickup group {group['name']} formed: {members}{window_text}" + (f" · {group_tonnes}" if group_tonnes else "")
+                messages.append(add_system_message(db, f"T-{group['id']}", formed_text, {"kind": "group", "id": group["id"]}))
+                messages.append(add_system_message(db, ACTIVITY_THREAD_ID, formed_text, {"kind": "group", "id": group["id"]}))
             elif json.loads(previous[0]) != group:
                 _persist_group(db, group)
                 group_events.append(("group.updated", group))
@@ -101,4 +114,7 @@ async def create_listing(payload: ListRequest) -> PlotProps:
     await event_bus.publish("plot.listed", {"plot": final_feature})
     for event_name, group in group_events:
         await event_bus.publish(event_name, {"group": group})
+    for message in messages:
+        if message:
+            await event_bus.publish("message.created", {"message": message})
     return PlotProps.model_validate(final_feature["properties"])

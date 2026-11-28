@@ -331,13 +331,19 @@ export async function apiPut<T>(path: string, body: unknown): Promise<T> {
   throw new Error(`Mock fixture is not wired for PUT ${path}`);
 }
 
-export function connectEvents(onEvent: MockEventListener): () => void {
+export function connectEvents(
+  onEvent: MockEventListener,
+  onStatus?: (status: "open" | "error") => void,
+): () => void {
   if (isMockMode) {
     listeners.add(onEvent);
+    onStatus?.("open");
     return () => listeners.delete(onEvent);
   }
 
   const source = new EventSource(`${baseUrl}/api/events`);
+  source.onopen = () => onStatus?.("open");
+  source.onerror = () => onStatus?.("error");
   const eventNames: ApiEvent["type"][] = [
     "plot.listed", "group.formed", "group.updated", "request.created", "request.answered", "message.created",
   ];

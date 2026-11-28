@@ -1,6 +1,6 @@
 import { bbox } from "@turf/turf";
 import type { Map, PaddingOptions } from "maplibre-gl";
-import type { NationalResponse, Tile } from "../api/types";
+import type { NationalResponse, ProvinceProps, Tile } from "../api/types";
 
 export type CameraBounds = [[number, number], [number, number]];
 export interface CameraPresets {
@@ -23,10 +23,19 @@ export function cameraPadding(leftCollapsed: boolean, rightCollapsed: boolean): 
   };
 }
 
+/** The pilot province: flagged `detailed` by the API; name match tolerates a " Province" suffix. */
+export function isPilotProvince(province: Pick<ProvinceProps, "detailed" | "name_en">): boolean {
+  return province.detailed || province.name_en.replace(/\s+province$/i, "").trim().toLowerCase() === "nakhon sawan";
+}
+
 export function cameraPresets(national: NationalResponse, tile: Tile): CameraPresets {
-  const province = national.features.find(({ properties }) => properties.name_en === "Nakhon Sawan");
-  if (!province) throw new Error("Nakhon Sawan is missing from the national fixture");
-  const [west, south, east, north] = bbox(province);
+  const province = national.features.find(({ properties }) => properties.detailed)
+    ?? national.features.find(({ properties }) => isPilotProvince(properties));
+  const [tileWest, tileSouth, tileEast, tileNorth] = tile.bounds;
+  // Without the province polygon, fall back to a frame around the tile rather than failing the map.
+  const [west, south, east, north] = province
+    ? bbox(province)
+    : [tileWest - 0.6, tileSouth - 0.5, tileEast + 0.6, tileNorth + 0.5];
   return {
     thailand: [[97.3, 5.6], [105.7, 20.5]],
     province: [[west, south], [east, north]],

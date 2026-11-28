@@ -71,3 +71,11 @@ Record each ticket's prompt, files produced, checks performed, and any human cor
 - Files adjusted: merged FE-02 nullable-estimate guards into the later FE-80 plot layers; updated `src/farm3d/FarmView.tsx` to show an unavailable-estimate message and use zero extrusion for unknown estimates.
 - Checks: integrated `npm run build` passed. Vite emitted its existing advisory about MapLibre/deck.gl chunks exceeding 500 kB.
 - Human corrections: none.
+
+## Fix — blank map and empty side panels (Claude Code, at Neil's request)
+
+- Prompt: Neil reported the app showed only a bare map; asked to find and fix the problem. Note: this edits Rio-owned `frontend/` at Neil's direct request; Rio should review.
+- Root causes: (1) `map/camera.ts` threw when the real API named the province "Nakhon Sawan Province", aborting the intro and showing "Map data unavailable"; (2) `theme/theme.ts` returned alpha on a 0–1 scale but deck.gl expects 0–255, so every plot, group hull and province rendered at ~0.4% opacity (invisible); (3) the Community and Details panels were static placeholders — FE-20/21/30/50/60 had not been built; (4) group labels lacked glyphs for `· ≈ –` and were hidden by terrain depth testing.
+- Files changed: `src/map/camera.ts` (pilot province via `detailed`, no throw), `src/theme/theme.ts` (0–255 alpha), `src/map/layers/{provinces,groups,plots,types}.ts` (pilot flag, translucent choropleth, `characterSet: "auto"`, flat layers drawn without depth test), `src/map/MapView.tsx` (reads shared store, 50 km buyer ring, fly-to/camera events, right-click Clicky), `src/state/store.ts` (shared live data + event reducer, personas, toasts, search state), `src/api/client.ts` (SSE status callback), new `src/api/live.ts` (initial load, SSE, polling fallback every 4 s), new `src/panels/left/Community.tsx`, `src/panels/right/Details.tsx`, `src/assistant/{Clicky.tsx,clickyEvents.ts}`, `src/map/Toasts.tsx`, `src/lib/format.ts` (+ worked-example tests), `src/App.tsx` (persona switcher, panels), `src/theme/tokens.css`.
+- Checks: `tsc -b`, `npm run lint`, `npm test` (3 passed), `vite build` passed. Browser-verified at 1440×900 against the real API (listing → toasts/gold plot → group hull + thread → buyer search → Request to buy → accepted) and in mock mode (Space replay).
+- Human corrections: none yet.

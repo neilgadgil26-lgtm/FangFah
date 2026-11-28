@@ -19,6 +19,7 @@ from app.line.messages import estimate_card, text_message
 from app.models import ListRequest
 from app.services.request_workflow import BuyerRequest, RequestConflictError, answer_request
 from app.services.listing_workflow import create_listing
+from app.services.thread_messages import answer_messages
 
 
 def _db_path() -> Path:
@@ -199,6 +200,8 @@ async def on_postback(event: dict) -> None:
             return
         # Resolve the LINE account to a plot only for this operation. Never put
         # the private LINE ID in messages, events, or logs.
+        group = None
+        new_messages: list[dict] = []
         with sqlite3.connect(_db_path()) as db:
             db.row_factory = sqlite3.Row
             user = db.execute("SELECT id, alias FROM users WHERE line_user_id=? LIMIT 1", (user_id,)).fetchone()
@@ -232,6 +235,7 @@ async def on_postback(event: dict) -> None:
                                 group["status"] = "accepted"
                             group["requests"] = [request.model_dump() if item.get("id") == request.id else item for item in group.get("requests", [])]
                             db.execute("UPDATE groups_data SET data=? WHERE id=?", (json.dumps(group), request.group_id))
+                        new_messages = answer_messages(db, request, plot_id, answer)
                         db.commit()
         if request is None:
             await LineClient().reply(reply_token, [text_message("This request is not assigned to your listing. Ask the team for help if this seems wrong.")])
@@ -239,4 +243,6 @@ async def on_postback(event: dict) -> None:
         await event_bus.publish("request.answered", {"request": request.model_dump(), "plot_id": plot_id, "answer": answer})
         if group is not None:
             await event_bus.publish("group.updated", {"group": group})
+        for message in new_messages:
+            await event_bus.publish("message.created", {"message": message})
         await LineClient().reply(reply_token, [text_message("Your response has been sent to the buyer.")])

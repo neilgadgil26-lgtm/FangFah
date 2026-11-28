@@ -1,17 +1,22 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Map, NavigationControl } from "maplibre-gl";
 import { MapboxOverlay } from "@deck.gl/mapbox";
-import type { Buyer, Group, NationalResponse, PlotFeature, PlotsResponse, ProvinceProps, Tile } from "../api/types";
-import { apiAsset, apiGet, connectEvents } from "../api/client";
-import { useAppStore } from "../state/store";
+import { GeoJsonLayer } from "@deck.gl/layers";
+import { circle } from "@turf/turf";
+import type { ProvinceProps, Tile } from "../api/types";
+import { apiAsset } from "../api/client";
+import { DEMO_BUYER_ID, useAppStore } from "../state/store";
 import { getThemeColors } from "../theme/theme";
 import { addTerrain, styleForBasemap } from "./basemaps";
-import { cameraPadding, cameraPresets, flyToPreset, playIntro } from "./camera";
+import { cameraPadding, cameraPresets, flyToPreset, isPilotProvince, playIntro } from "./camera";
+import type { CameraPresets } from "./camera";
 import { FarmView } from "../farm3d/FarmView";
+import { openClicky } from "../assistant/clickyEvents";
 import { Legend } from "./Legend";
 import { createBuyerLayer } from "./layers/buyers";
 import { createGroupLayers } from "./layers/groups";
 import { createProvinceLayer } from "./layers/provinces";
+import { FLAT_LAYER_PARAMETERS } from "./layers/types";
 import type { MapHit } from "./layers/types";
 import { createPlotLayers } from "./layers/plots";
 import { basemapForView, usesTerrain } from "./views";
@@ -47,19 +52,12 @@ export function MapView() {
   const overlayRef = useRef<MapboxOverlay | null>(null);
   const cancelIntroRef = useRef<(() => void) | null>(null);
   const paddingRef = useRef(cameraPadding(false, false));
+  const hoveredRef = useRef<MapHit | null>(null);
   const currentBasemapRef = useRef(basemapForView(useAppStore.getState().view));
   const [isLoaded, setIsLoaded] = useState(false);
   const [isTileZoom, setIsTileZoom] = useState(false);
-  const [tile, setTile] = useState<Tile | null>(null);
-  const [national, setNational] = useState<NationalResponse | null>(null);
   const [isNationalView, setIsNationalView] = useState(true);
-  const [plots, setPlots] = useState<PlotFeature[]>([]);
-  const [groups, setGroups] = useState<Group[]>([]);
-  const [buyers, setBuyers] = useState<Buyer[]>([]);
   const [hovered, setHovered] = useState<MapHit | null>(null);
-  const [pulsePlotId, setPulsePlotId] = useState<string | null>(null);
-  const [presets, setPresets] = useState<ReturnType<typeof cameraPresets> | null>(null);
-  const [mapError, setMapError] = useState<string | null>(null);
   const view = useAppStore((state) => state.view);
   const leftCollapsed = useAppStore((state) => state.leftCollapsed);
   const rightCollapsed = useAppStore((state) => state.rightCollapsed);
@@ -68,15 +66,34 @@ export function MapView() {
   const farmPlotId = useAppStore((state) => state.farmPlotId);
   const openFarmView = useAppStore((state) => state.openFarmView);
   const closeFarmView = useAppStore((state) => state.closeFarmView);
+  const national = useAppStore((state) => state.national);
+  const tile = useAppStore((state) => state.tile);
+  const plots = useAppStore((state) => state.plots);
+  const groups = useAppStore((state) => state.groups);
+  const buyers = useAppStore((state) => state.buyers);
+  const pulsePlotId = useAppStore((state) => state.pulsePlotId);
+  const search = useAppStore((state) => state.search);
+  const loadError = useAppStore((state) => state.loadError);
   const basemap = basemapForView(view);
   const padding = useMemo(
     () => cameraPadding(leftCollapsed, rightCollapsed),
     [leftCollapsed, rightCollapsed],
   );
+  const presets = useMemo<CameraPresets | null>(
+    () => (national && tile ? cameraPresets(national, tile) : null),
+    [national, tile],
+  );
+  const searchBuyer = buyers.find(({ id }) => id === DEMO_BUYER_ID) ?? null;
+  // All mapped plots sit in the Nakhon Sawan pilot tile; any live listing lights the province.
+  const pilotListings = plots.filter(({ properties }) => properties.status !== "estimated").length;
 
   useEffect(() => {
     paddingRef.current = padding;
   }, [padding]);
+
+  useEffect(() => {
+    hoveredRef.current = hovered;
+  }, [hovered]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -117,84 +134,6 @@ export function MapView() {
   }, []);
 
   useEffect(() => {
-    const handleDemoReset = () => {
-      window.setTimeout(() => {
-        void Promise.all([apiGet<PlotsResponse>("/api/plots"), apiGet<Group[]>("/api/groups")])
-          .then(([plotsResponse, groups]) => {
-            setPlots(plotsResponse.features);
-            setGroups(groups);
-            setPulsePlotId(null);
-          });
-      }, 0);
-    };
-    window.addEventListener("fangfah:demo-reset", handleDemoReset);
-    return () => window.removeEventListener("fangfah:demo-reset", handleDemoReset);
-  }, []);
-
-  useEffect(() => {
-    if (!isLoaded) return;
-    let cancelled = false;
-    void Promise.all([
-      apiGet<NationalResponse>("/api/national"),
-      apiGet<Tile>("/api/tile"),
-      apiGet<PlotsResponse>("/api/plots"),
-      apiGet<Group[]>("/api/groups"),
-      apiGet<Buyer[]>("/api/buyers"),
-    ])
-      .then(([national, tile, plotsResponse, groups, buyers]) => {
-        if (cancelled) return;
-        setNational(national);
-        setTile(tile);
-        setPlots(plotsResponse.features);
-        setGroups(groups);
-        setBuyers(buyers);
-        setPresets(cameraPresets(national, tile));
-      })
-      .catch((error: unknown) => {
-        if (cancelled) return;
-        setMapError(error instanceof Error ? error.message : "Map data could not be loaded.");
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [isLoaded]);
-
-  useEffect(() => {
-    let pulseTimer: ReturnType<typeof setTimeout> | undefined;
-    const unsubscribe = connectEvents((event) => {
-      if (event.type === "plot.listed") {
-        setPlots((current) => current.map((plot) =>
-          plot.properties.id === event.plot.properties.id ? event.plot : plot,
-        ));
-        setPulsePlotId(event.plot.properties.id);
-        if (pulseTimer) clearTimeout(pulseTimer);
-        pulseTimer = setTimeout(() => setPulsePlotId(null), 650);
-      } else if (event.type === "group.formed" || event.type === "group.updated") {
-        setGroups((current) => current.some(({ id }) => id === event.group.id)
-          ? current.map((group) => group.id === event.group.id ? event.group : group)
-          : [...current, event.group],
-        );
-        if (event.type === "group.formed") {
-          setPlots((current) => current.map((plot) => event.group.plot_ids.includes(plot.properties.id)
-            ? { ...plot, properties: { ...plot.properties, group_id: event.group.id, status: "grouped" } }
-            : plot,
-          ));
-        } else if (event.group.status === "accepted" || event.group.status === "collected") {
-          const status: "accepted" | "collected" = event.group.status === "accepted" ? "accepted" : "collected";
-          setPlots((current) => current.map((plot) => event.group.plot_ids.includes(plot.properties.id)
-            ? { ...plot, properties: { ...plot.properties, status } }
-            : plot,
-          ));
-        }
-      }
-    });
-    return () => {
-      unsubscribe();
-      if (pulseTimer) clearTimeout(pulseTimer);
-    };
-  }, []);
-
-  useEffect(() => {
     const overlay = overlayRef.current;
     if (!overlay || !isLoaded) return;
     const colors = getThemeColors();
@@ -205,35 +144,44 @@ export function MapView() {
     const onSelectProvince = (province: ProvinceProps) => {
       select(province.code);
       setSelectedProvince(province);
-      if (province.name_en === "Nakhon Sawan" && presets && mapRef.current) {
+      if (isPilotProvince(province) && presets && mapRef.current) {
         cancelIntroRef.current?.();
         flyToPreset(mapRef.current, "tile", presets, paddingRef.current);
       }
     };
+    const ring = search.open && searchBuyer
+      ? [new GeoJsonLayer({
+        id: "buyer-ring",
+        data: circle(searchBuyer.lnglat, search.radiusKm, { units: "kilometers", steps: 96 }),
+        stroked: true,
+        filled: true,
+        getFillColor: [colors.gold[0], colors.gold[1], colors.gold[2], 14],
+        getLineColor: colors.gold,
+        getLineWidth: 2,
+        lineWidthUnits: "pixels",
+        pickable: false,
+        parameters: FLAT_LAYER_PARAMETERS,
+      })]
+      : [];
+    const mode = view === "3d_energy" ? "3d_energy" : view === "map" ? "map" : "satellite";
     overlay.setProps({
       layers: [
-        ...(national ? createProvinceLayer(
-          national,
-          view === "3d_energy" ? "3d_energy" : view === "map" ? "map" : "satellite",
-          isNationalView,
-          colors,
-          setHovered,
-          onSelectProvince,
-        ) : []),
-        ...createPlotLayers(plots, view === "3d_energy" ? "3d_energy" : view === "map" ? "map" : "satellite", colors, pulsePlotId, setHovered, onSelect, openFarmView),
+        ...(national ? createProvinceLayer(national, mode, isNationalView, colors, setHovered, onSelectProvince, pilotListings) : []),
+        ...ring,
+        ...createPlotLayers(plots, mode, colors, pulsePlotId, setHovered, onSelect, openFarmView),
         ...createGroupLayers(groups, colors, setHovered, onSelect),
         createBuyerLayer(buyers, colors, setHovered, onSelect),
       ],
     });
-  }, [buyers, groups, isLoaded, isNationalView, national, openFarmView, plots, presets, pulsePlotId, select, setSelectedProvince, view]);
+  }, [buyers, groups, isLoaded, isNationalView, national, openFarmView, pilotListings, plots, presets, pulsePlotId, search.open, search.radiusKm, searchBuyer, select, setSelectedProvince, view]);
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !presets) return;
+    if (!map || !presets || !isLoaded) return;
     cancelIntroRef.current?.();
     cancelIntroRef.current = playIntro(map, presets, paddingRef.current);
     return () => cancelIntroRef.current?.();
-  }, [presets]);
+  }, [isLoaded, presets]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -272,6 +220,45 @@ export function MapView() {
     };
   }, [basemap, isLoaded, tile, view]);
 
+  // A new listing (e.g. Ake tapping "List it" in LINE) flies the camera to that plot.
+  useEffect(() => {
+    if (pulsePlotId) window.dispatchEvent(new CustomEvent("fangfah:fly-to", { detail: pulsePlotId }));
+  }, [pulsePlotId]);
+
+  // Fly to a group/plot when another panel asks (e.g. clicking an activity line).
+  useEffect(() => {
+    const handleFlyTo = (event: Event) => {
+      const map = mapRef.current;
+      const id = (event as CustomEvent<string>).detail;
+      if (!map || !id) return;
+      const state = useAppStore.getState();
+      const group = state.groups.find((item) => item.id === id);
+      const plot = state.plots.find(({ properties }) => properties.id === id);
+      const coordinates = group?.hull.coordinates[0] ?? plot?.geometry.coordinates[0];
+      if (!coordinates?.length) return;
+      const lngs = coordinates.map(([lng]) => lng);
+      const lats = coordinates.map(([, lat]) => lat);
+      cancelIntroRef.current?.();
+      map.fitBounds([[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]], {
+        padding: paddingRef.current, maxZoom: 14.5, duration: 1500, pitch: 45,
+      });
+    };
+    window.addEventListener("fangfah:fly-to", handleFlyTo);
+    return () => window.removeEventListener("fangfah:fly-to", handleFlyTo);
+  }, []);
+
+  useEffect(() => {
+    if (!isLoaded || !presets) return;
+    const handleCamera = (event: Event) => {
+      const preset = (event as CustomEvent<keyof CameraPresets>).detail;
+      if (!mapRef.current || !(preset in presets)) return;
+      cancelIntroRef.current?.();
+      flyToPreset(mapRef.current, preset, presets, paddingRef.current);
+    };
+    window.addEventListener("fangfah:camera", handleCamera);
+    return () => window.removeEventListener("fangfah:camera", handleCamera);
+  }, [isLoaded, presets]);
+
   useEffect(() => {
     if (!isLoaded || !presets) return;
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -296,8 +283,16 @@ export function MapView() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isLoaded, presets]);
 
+  const handleContextMenu = (event: React.MouseEvent) => {
+    const hit = hoveredRef.current;
+    if (!hit) return;
+    event.preventDefault();
+    const kindLabel = hit.kind === "plot" ? "Plot" : hit.kind === "group" ? "Pickup group" : hit.kind === "buyer" ? "Buyer" : "Province";
+    openClicky({ kind: hit.kind, id: hit.id, label: `${kindLabel} · ${hit.label}` }, { x: event.clientX, y: event.clientY });
+  };
+
   return (
-    <section className="map-view" aria-label="Map workspace">
+    <section className="map-view" aria-label="Map workspace" onContextMenu={handleContextMenu}>
       <div className="map-label">
         Thailand <span>›</span> Nakhon Sawan <span>›</span> Takhli tile
       </div>
@@ -311,7 +306,7 @@ export function MapView() {
           {hovered.label}
         </div>
       )}
-      {mapError && <div className="map-error card" role="status">Map data unavailable: {mapError}</div>}
+      {loadError && <div className="map-error card" role="status">Map data unavailable: {loadError}</div>}
       {farmPlotId && <FarmView plotId={farmPlotId} onClose={closeFarmView} />}
     </section>
   );

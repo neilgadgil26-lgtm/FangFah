@@ -16,6 +16,7 @@ from app.events import event_bus
 from app.line.client import LineClient
 from app.line.messages import request_card
 from app.repositories import groups
+from app.services.thread_messages import answer_messages as _answer_messages
 from app.services.request_workflow import BuyerRequest, CreateRequest, RequestConflictError, answer_request, create_request
 
 router = APIRouter(prefix="/api", tags=["requests"])
@@ -104,8 +105,11 @@ async def post_request(payload: CreateRequest) -> BuyerRequest:
                     group["status"] = "accepted"
                 group["requests"] = [request.model_dump() if item.get("id") == request.id else item for item in group.get("requests", [])]
                 db.execute("UPDATE groups_data SET data=? WHERE id=?", (json.dumps(group), request.group_id))
+            answer_messages = _answer_messages(db, request, plot_id, "yes")
             db.commit()
         await event_bus.publish("request.answered", {"request": request.model_dump(), "plot_id": plot_id, "answer": "yes"})
+        for answer_message in answer_messages:
+            await event_bus.publish("message.created", {"message": answer_message})
         if request.status == "accepted" and current_group_row:
             await event_bus.publish("group.updated", {"group": group})
     with sqlite3.connect(_db_path()) as db:
@@ -136,8 +140,11 @@ async def post_answer(request_id: str, payload: AnswerBody) -> BuyerRequest:
                 group["status"] = "accepted"
             group["requests"] = [updated.model_dump() if item.get("id") == updated.id else item for item in group.get("requests", [])]
             db.execute("UPDATE groups_data SET data=? WHERE id=?", (json.dumps(group), updated.group_id))
+        answer_messages = _answer_messages(db, updated, payload.plot_id, payload.answer)
         db.commit()
     await event_bus.publish("request.answered", {"request": updated.model_dump(), "plot_id": payload.plot_id, "answer": payload.answer})
+    for answer_message in answer_messages:
+        await event_bus.publish("message.created", {"message": answer_message})
     if group_row:
         await event_bus.publish("group.updated", {"group": group})
     return updated

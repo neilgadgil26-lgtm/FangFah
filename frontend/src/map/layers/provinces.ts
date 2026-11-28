@@ -1,3 +1,4 @@
+import { isPilotProvince } from "../camera";
 import { bbox } from "@turf/turf";
 import { GeoJsonLayer, TextLayer } from "@deck.gl/layers";
 import type { PickingInfo } from "@deck.gl/core";
@@ -10,9 +11,11 @@ type ProvinceSelectHandler = (province: ProvinceProps) => void;
 
 function energyColor(feature: ProvinceFeature, colors: ThemeColors, maximum: number) {
   const intensity = maximum > 0 ? Math.min(1, feature.properties.est_mwh.mid / maximum) : 0;
-  return [0, 1, 2, 3].map((channel) =>
+  const [red, green, blue] = [0, 1, 2].map((channel) =>
     Math.round(colors.leaf[channel]! + (colors.gold[channel]! - colors.leaf[channel]!) * intensity),
-  ) as [number, number, number, number];
+  ) as [number, number, number];
+  // Translucent so the basemap stays readable under the choropleth.
+  return [red, green, blue, 150] as [number, number, number, number];
 }
 
 export function createProvinceLayer(
@@ -22,7 +25,10 @@ export function createProvinceLayer(
   colors: ThemeColors,
   onHover: HoverHandler,
   onSelect: ProvinceSelectHandler,
+  /** Number of live listings in the pilot province; > 0 lights it up gold. */
+  pilotListings = 0,
 ) {
+  const lit = pilotListings > 0;
   const maximum = Math.max(0, ...data.features.map(({ properties }) => properties.est_mwh.mid));
   const provinces = new GeoJsonLayer<ProvinceProps>({
     id: "provinces",
@@ -35,12 +41,16 @@ export function createProvinceLayer(
     stroked: true,
     extruded: view === "3d_energy",
     wireframe: false,
-    getFillColor: (feature) => energyColor(feature as unknown as ProvinceFeature, colors, maximum),
+    getFillColor: (feature) => {
+      const province = (feature as unknown as ProvinceFeature);
+      if (lit && isPilotProvince(province.properties)) return [colors.gold[0], colors.gold[1], colors.gold[2], 225];
+      return energyColor(province, colors, maximum);
+    },
     getLineColor: (feature) => {
       const province = (feature as unknown as ProvinceFeature).properties;
-      return province.name_en === "Nakhon Sawan" ? colors.gold : colors.cream;
+      return isPilotProvince(province) ? colors.gold : colors.cream;
     },
-    getLineWidth: (feature) => (feature as unknown as ProvinceFeature).properties.name_en === "Nakhon Sawan" ? 3 : 1,
+    getLineWidth: (feature) => isPilotProvince((feature as unknown as ProvinceFeature).properties) ? (lit ? 5 : 3) : 1,
     lineWidthUnits: "pixels",
     lineWidthMinPixels: 1,
     getElevation: (feature) => {
@@ -49,9 +59,9 @@ export function createProvinceLayer(
     },
     elevationScale: 1,
     updateTriggers: {
-      getFillColor: [view, maximum],
+      getFillColor: [view, maximum, lit],
       getLineColor: [view],
-      getLineWidth: [view],
+      getLineWidth: [view, lit],
       getElevation: [view, maximum],
     },
     onHover: (info) => {
@@ -80,7 +90,10 @@ export function createProvinceLayer(
           const [west, south, east, north] = bbox(feature);
           return [(west + east) / 2, (south + north) / 2];
         },
-        getText: (feature) => feature.properties.detailed ? "Detailed mapping (pilot)" : "",
+        getText: (feature) => !feature.properties.detailed ? ""
+          : lit ? `${feature.properties.name_en} · ${pilotListings} listing${pilotListings === 1 ? "" : "s"} live` : "Detailed mapping (pilot)",
+        characterSet: "auto",
+        updateTriggers: { getText: [lit, pilotListings] },
         getSize: 11,
         sizeUnits: "pixels",
         getColor: colors.cream,

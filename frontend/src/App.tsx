@@ -1,13 +1,19 @@
 import { useEffect, useState } from "react";
 import { advanceMockStep, apiPost, isMockMode } from "./api/client";
-import { fmtRange } from "./lib/format";
+import { useLiveData } from "./api/live";
+import { Clicky } from "./assistant/Clicky";
 import { MapView } from "./map/MapView";
-import { useAppStore } from "./state/store";
+import { Toasts } from "./map/Toasts";
+import { Community } from "./panels/left/Community";
+import { Details } from "./panels/right/Details";
+import { PERSONAS, useAppStore } from "./state/store";
+import type { Persona } from "./state/store";
 
 const P0_VIEWS = ["satellite", "map", "3d_energy"] as const;
 const VIEW_LABELS = { satellite: "Satellite", map: "Map", "3d_energy": "3D" } as const;
 
 export function App() {
+  useLiveData();
   const [demoMode, setDemoMode] = useState(() => new URLSearchParams(window.location.search).get("demo") === "1");
   const [demoStep, setDemoStep] = useState(2);
   const [demoError, setDemoError] = useState<string | null>(null);
@@ -18,7 +24,8 @@ export function App() {
   const setRightCollapsed = useAppStore((state) => state.setRightCollapsed);
   const view = useAppStore((state) => state.view);
   const setView = useAppStore((state) => state.setView);
-  const selectedProvince = useAppStore((state) => state.selectedProvince);
+  const persona = useAppStore((state) => state.persona);
+  const setPersona = useAppStore((state) => state.setPersona);
   const selectedId = useAppStore((state) => state.selectedId);
   const farmPlotId = useAppStore((state) => state.farmPlotId);
   const openFarmView = useAppStore((state) => state.openFarmView);
@@ -100,7 +107,12 @@ export function App() {
             </button>
           ))}
         </nav>
-        <span className="persona">View as: Buyer</span>
+        <label className="persona">
+          <span>View as</span>
+          <select value={persona} onChange={(event) => setPersona(event.target.value as Persona)} aria-label="View as persona">
+            {PERSONAS.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+          </select>
+        </label>
         <nav className="topbar-actions" aria-label="Panel controls">
           <button className="panel-toggle help-toggle" type="button" aria-label="Keyboard shortcuts" aria-expanded={helpOpen} title="Keyboard shortcuts (?)" onClick={() => setHelpOpen(!helpOpen)}>?</button>
           <button
@@ -125,38 +137,11 @@ export function App() {
           </button>
         </nav>
       </header>
-      <aside className="community panel" aria-label="Community panel">
-        <h2>Community</h2>
-        <p>Pickup groups, buyer requests, and activity will appear here.</p>
-      </aside>
+      <Community />
       <MapView />
-      <aside className="details panel" aria-label="Details panel">
-        {selectedProvince ? (
-          <article className="province-detail card">
-            <span className="eyebrow">Province estimate · {selectedProvince.code}</span>
-            <h2>{selectedProvince.name_en}</h2>
-            <p lang="th">{selectedProvince.name_th}</p>
-            {selectedProvince.detailed && <span className="pilot-pill">Detailed mapping (pilot)</span>}
-            <div className="province-estimate">
-              <span className="eyebrow">Estimated residue</span>
-              <strong>{fmtRange(selectedProvince.est_tonnes.low, selectedProvince.est_tonnes.high, "t")}</strong>
-            </div>
-            <dl>
-              <div><dt>Electricity potential</dt><dd>{fmtRange(selectedProvince.est_mwh.low, selectedProvince.est_mwh.high, "MWh")}</dd></div>
-              <div><dt>Hotspots last season</dt><dd>{selectedProvince.hotspots_last_season.toLocaleString()}</dd></div>
-              <div><dt>Crop mix · sugarcane</dt><dd>{(selectedProvince.by_crop.sugarcane ?? 0).toLocaleString()} t</dd></div>
-              <div><dt>Crop mix · rice</dt><dd>{(selectedProvince.by_crop.rice ?? 0).toLocaleString()} t</dd></div>
-              <div><dt>Crop mix · maize</dt><dd>{(selectedProvince.by_crop.maize ?? 0).toLocaleString()} t</dd></div>
-            </dl>
-            <p className="province-source">Indicative estimate · {selectedProvince.source}</p>
-          </article>
-        ) : (
-          <>
-            <h2>Details</h2>
-            <p>Select a plot, group, or province to inspect its estimate.</p>
-          </>
-        )}
-      </aside>
+      <Details />
+      <Clicky />
+      <Toasts />
       {demoError && <div className="demo-error card" role="alert">{demoError}</div>}
       {helpOpen && (
         <div className="help-backdrop" onClick={() => setHelpOpen(false)}>
@@ -171,6 +156,7 @@ export function App() {
               <div><dt>Open farm view for selected plot</dt><dd><kbd>F</kbd></dd></div>
               <div><dt>Toggle demo chrome</dt><dd><kbd>D</kbd></dd></div>
               <div><dt>Replay camera intro</dt><dd><kbd>I</kbd></dd></div>
+              <div><dt>Ask Clicky · or right-click a plot, group or province</dt><dd><kbd>/</kbd></dd></div>
               <div><dt>Close this help</dt><dd><kbd>?</kbd> / <kbd>Esc</kbd></dd></div>
             </dl>
           </section>

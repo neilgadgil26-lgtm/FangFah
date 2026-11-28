@@ -23,6 +23,13 @@ def get_json(url: str):
         return json.load(response)
 
 
+def clean_province_name(name: str) -> str:
+    """geoBoundaries names provinces "Nakhon Sawan Province"; the app uses "Nakhon Sawan"."""
+    name = name.strip()
+    suffix = " province"
+    return name[: -len(suffix)].strip() if name.casefold().endswith(suffix) else name
+
+
 def stable_sample(name: str) -> dict:
     # Seed each province independently so the same boundary file always yields
     # the same clearly labelled illustrative metrics.
@@ -68,14 +75,14 @@ def main() -> None:
     features = []
     for feature in source.get("features", []):
         props = feature.get("properties", {})
-        name = props.get("shapeName") or props.get("shapeName_en") or props.get("shapeNameEng") or "Unknown"
+        name = clean_province_name(str(props.get("shapeName") or props.get("shapeName_en") or props.get("shapeNameEng") or "Unknown"))
         code = props.get("shapeISO") or props.get("shapeID") or name
         values = stable_sample(str(name))
         features.append({
             "type": "Feature",
             "geometry": simplify_geometry(feature["geometry"], args.simplify),
             "properties": {
-                "code": str(code), "name_th": props.get("shapeName_th") or str(name),
+                "code": str(code), "name_th": clean_province_name(str(props.get("shapeName_th") or name)),
                 "name_en": str(name), **values,
                 "detailed": str(name).casefold() == "nakhon sawan",
             },

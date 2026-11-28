@@ -3,6 +3,7 @@ import type { PickingInfo } from "@deck.gl/core";
 import type { PlotFeature, PlotProps } from "../../api/types";
 import type { ThemeColors } from "../../theme/theme";
 import { fmtRange } from "../../lib/format";
+import { FLAT_LAYER_PARAMETERS } from "./types";
 import type { HoverHandler, SelectHandler } from "./types";
 
 function fillColor(feature: PlotFeature, view: "satellite" | "map" | "3d_energy", colors: ThemeColors) {
@@ -81,6 +82,7 @@ export function createPlotLayers(
     filled: true,
     stroked: true,
     extruded: view === "3d_energy",
+    ...(view === "3d_energy" ? {} : { parameters: FLAT_LAYER_PARAMETERS }),
     wireframe: false,
     getFillColor: (feature) => fillColor(feature as unknown as PlotFeature, view, colors),
     getLineColor: (feature) => lineColor(feature as unknown as PlotFeature, view, colors),
@@ -129,13 +131,14 @@ export function createPlotLayers(
           const lat = ring.reduce((sum, point) => sum + point[1], 0) / Math.max(1, ring.length);
           return [lng, lat];
         },
-        getRadius: 90,
-        radiusMinPixels: 8,
-        radiusMaxPixels: 72,
+        getRadius: 220,
+        radiusMinPixels: 16,
+        radiusMaxPixels: 120,
         getLineColor: colors.gold,
-        getLineWidth: 3,
+        getLineWidth: 4,
         lineWidthUnits: "pixels",
         transitions: { getRadius: 600 },
+        parameters: FLAT_LAYER_PARAMETERS,
       })
     : null;
 

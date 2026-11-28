@@ -4,7 +4,8 @@ import type { PathStyleExtensionProps } from "@deck.gl/extensions";
 import type { PolygonLayerProps } from "@deck.gl/layers";
 import type { Group } from "../../api/types";
 import type { ThemeColors } from "../../theme/theme";
-import { fmtRange } from "../../lib/format";
+import { fmtRange, fmtTonnes } from "../../lib/format";
+import { FLAT_LAYER_PARAMETERS } from "./types";
 import type { HoverHandler, SelectHandler } from "./types";
 
 export function createGroupLayers(
@@ -35,6 +36,7 @@ export function createGroupLayers(
     lineWidthMinPixels: 2,
     getDashArray: (group) => group.status === "accepted" || group.status === "collected" ? [0, 0] : [4, 3],
     extensions: [new PathStyleExtension({ dash: true })],
+    parameters: FLAT_LAYER_PARAMETERS,
     updateTriggers: { getFillColor: [colors], getLineColor: [colors], getDashArray: [colors] },
     onHover: (info) => {
       const group = info.object as Group | undefined;
@@ -58,7 +60,11 @@ export function createGroupLayers(
     data: groups,
     pickable: false,
     getPosition: (group) => group.centroid,
-    getText: (group) => `${group.name} · ${fmtRange(group.total_tonnes.low, group.total_tonnes.high, "t")}`,
+    getText: (group) => `${group.name} · ${fmtTonnes(group.total_tonnes.low, group.total_tonnes.high)}`,
+    // "auto" builds the glyph atlas from the label text, so ·, ≈ and – render.
+    characterSet: "auto",
+    parameters: FLAT_LAYER_PARAMETERS,
+    fontFamily: "IBM Plex Sans, sans-serif",
     getSize: 14,
     sizeUnits: "pixels",
     getColor: colors.cream,
